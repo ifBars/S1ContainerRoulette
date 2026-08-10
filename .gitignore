@@ -1,0 +1,9 @@
+bin/
+obj/
+tests/**/bin/
+tests/**/obj/
+local.build.props
+artifacts/
+test-runs/
+*.user
+*.suo

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\Domain\RandomizationPlanner.cs" Link="Domain\RandomizationPlanner.cs" />
+    <Compile Include="..\..\src\Domain\ContainerRouletteState.cs" Link="Domain\ContainerRouletteState.cs" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,13 @@
+<Project>
+  <PropertyGroup>
+    <LocalMonoGamePath>C:\Path\To\Schedule I_alternate</LocalMonoGamePath>
+    <LocalIl2CppGamePath>C:\Path\To\Schedule I</LocalIl2CppGamePath>
+    <MonoAssembliesPath>$(LocalMonoGamePath)\Schedule I_Data\Managed</MonoAssembliesPath>
+    <MonoMelonLoaderPath>$(LocalMonoGamePath)\MelonLoader\net35</MonoMelonLoaderPath>
+    <Il2CppAssembliesPath>$(LocalIl2CppGamePath)\MelonLoader\Il2CppAssemblies</Il2CppAssembliesPath>
+    <Il2CppMelonLoaderPath>$(LocalIl2CppGamePath)\MelonLoader\net6</Il2CppMelonLoaderPath>
+    <S1ApiMonoPath>C:\Path\To\S1API.Mono.MelonLoader.dll</S1ApiMonoPath>
+    <S1ApiIl2CppPath>C:\Path\To\S1API.Il2Cpp.MelonLoader.dll</S1ApiIl2CppPath>
+    <AutomateLocalDeployment>false</AutomateLocalDeployment>
+  </PropertyGroup>
+</Project>

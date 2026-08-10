@@ -1,0 +1,88 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="local.build.props" Condition="Exists('local.build.props')" />
+
+  <PropertyGroup>
+    <Configurations>Mono;Il2cpp;MonoSmoke;Il2cppSmoke</Configurations>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>ContainerRoulette</RootNamespace>
+    <Version>0.1.0</Version>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <AutomateLocalDeployment Condition="'$(AutomateLocalDeployment)' == ''">false</AutomateLocalDeployment>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Mono' Or '$(Configuration)' == 'MonoSmoke'">
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>ContainerRoulette_Mono</AssemblyName>
+    <DefineConstants>$(DefineConstants);MONO;MONOMELON</DefineConstants>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Il2cpp' Or '$(Configuration)' == 'Il2cppSmoke'">
+    <TargetFramework>net6.0</TargetFramework>
+    <AssemblyName>ContainerRoulette_Il2Cpp</AssemblyName>
+    <DefineConstants>$(DefineConstants);IL2CPP;IL2CPPMELON</DefineConstants>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'MonoSmoke' Or '$(Configuration)' == 'Il2cppSmoke'">
+    <DefineConstants>$(DefineConstants);CONTAINER_ROULETTE_SMOKE</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="tests\**\*.cs" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(Configuration)' != 'MonoSmoke' And '$(Configuration)' != 'Il2cppSmoke'">
+    <Compile Remove="src\Testing\**\*.cs" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(Configuration)' == 'Mono' Or '$(Configuration)' == 'MonoSmoke'">
+    <Reference Include="0Harmony" HintPath="$(MonoMelonLoaderPath)\0Harmony.dll" Private="false" />
+    <Reference Include="Assembly-CSharp" HintPath="$(MonoAssembliesPath)\Assembly-CSharp.dll" Private="false" />
+    <Reference Include="FishNet.Runtime" HintPath="$(MonoAssembliesPath)\FishNet.Runtime.dll" Private="false" />
+    <Reference Include="MelonLoader" HintPath="$(MonoMelonLoaderPath)\MelonLoader.dll" Private="false" />
+    <Reference Include="ScheduleOne.Core" HintPath="$(MonoAssembliesPath)\ScheduleOne.Core.dll" Private="false" />
+    <Reference Include="S1API" HintPath="$(S1ApiMonoPath)" Private="false" />
+    <Reference Include="UnityEngine.CoreModule" HintPath="$(MonoAssembliesPath)\UnityEngine.CoreModule.dll" Private="false" />
+    <Reference Include="UnityEngine.AudioModule" HintPath="$(MonoAssembliesPath)\UnityEngine.AudioModule.dll" Private="false" />
+    <Reference Include="UnityEngine.UI" HintPath="$(MonoAssembliesPath)\UnityEngine.UI.dll" Private="false" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(Configuration)' == 'Il2cpp' Or '$(Configuration)' == 'Il2cppSmoke'">
+    <Reference Include="0Harmony" HintPath="$(Il2CppMelonLoaderPath)\0Harmony.dll" Private="false" />
+    <Reference Include="Assembly-CSharp" HintPath="$(Il2CppAssembliesPath)\Assembly-CSharp.dll" Private="false" />
+    <Reference Include="Il2CppFishNet.Runtime" HintPath="$(Il2CppAssembliesPath)\Il2CppFishNet.Runtime.dll" Private="false" />
+    <Reference Include="Il2CppInterop.Runtime" HintPath="$(Il2CppMelonLoaderPath)\Il2CppInterop.Runtime.dll" Private="false" />
+    <Reference Include="Il2Cppmscorlib" HintPath="$(Il2CppAssembliesPath)\Il2Cppmscorlib.dll" Private="false" />
+    <Reference Include="MelonLoader" HintPath="$(Il2CppMelonLoaderPath)\MelonLoader.dll" Private="false" />
+    <Reference Include="Il2CppScheduleOne.Core" HintPath="$(Il2CppAssembliesPath)\Il2CppScheduleOne.Core.dll" Private="false" />
+    <Reference Include="S1API" HintPath="$(S1ApiIl2CppPath)" Private="false" />
+    <Reference Include="UnityEngine.CoreModule" HintPath="$(Il2CppAssembliesPath)\UnityEngine.CoreModule.dll" Private="false" />
+    <Reference Include="UnityEngine.AudioModule" HintPath="$(Il2CppAssembliesPath)\UnityEngine.AudioModule.dll" Private="false" />
+    <Reference Include="UnityEngine.UI" HintPath="$(Il2CppAssembliesPath)\UnityEngine.UI.dll" Private="false" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(Configuration)' == 'MonoSmoke'">
+    <Reference Include="UnityEngine.ScreenCaptureModule" HintPath="$(MonoAssembliesPath)\UnityEngine.ScreenCaptureModule.dll" Private="false" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(Configuration)' == 'Il2cppSmoke'">
+    <Reference Include="UnityEngine.ScreenCaptureModule" HintPath="$(Il2CppAssembliesPath)\UnityEngine.ScreenCaptureModule.dll" Private="false" />
+  </ItemGroup>
+
+  <Target Name="ValidateBuildPaths" BeforeTargets="ResolveReferences">
+    <Error Condition="'$(Configuration)' != 'Mono' and '$(Configuration)' != 'Il2cpp' and '$(Configuration)' != 'MonoSmoke' and '$(Configuration)' != 'Il2cppSmoke'"
+           Text="Build Container Roulette with Configuration=Mono, Il2cpp, MonoSmoke, or Il2cppSmoke." />
+    <Error Condition="('$(Configuration)' == 'Mono' or '$(Configuration)' == 'MonoSmoke') and (!Exists('$(MonoAssembliesPath)\Assembly-CSharp.dll') or !Exists('$(MonoMelonLoaderPath)\MelonLoader.dll'))"
+           Text="Configure MonoAssembliesPath and MonoMelonLoaderPath in local.build.props." />
+    <Error Condition="('$(Configuration)' == 'Il2cpp' or '$(Configuration)' == 'Il2cppSmoke') and (!Exists('$(Il2CppAssembliesPath)\Assembly-CSharp.dll') or !Exists('$(Il2CppMelonLoaderPath)\MelonLoader.dll'))"
+           Text="Configure Il2CppAssembliesPath and Il2CppMelonLoaderPath in local.build.props." />
+    <Error Condition="('$(Configuration)' == 'Mono' or '$(Configuration)' == 'MonoSmoke') and !Exists('$(S1ApiMonoPath)')"
+           Text="Configure S1ApiMonoPath to a built Mono S1API.dll." />
+    <Error Condition="('$(Configuration)' == 'Il2cpp' or '$(Configuration)' == 'Il2cppSmoke') and !Exists('$(S1ApiIl2CppPath)')"
+           Text="Configure S1ApiIl2CppPath to a built IL2CPP S1API.dll." />
+  </Target>
+</Project>
