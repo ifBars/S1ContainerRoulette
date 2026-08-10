@@ -58,7 +58,7 @@ internal static class ContainerRandomizerRuntime
         {
             ModLog.Debug(
                 $"{Constants.LogTag} Skipped '{storage.StorageEntityName}' because this peer is not the host. " +
-                "Client-opened containers are outside the 0.1.0 prototype scope.");
+                "Client-opened containers are outside the current prototype scope.");
             return;
         }
 
