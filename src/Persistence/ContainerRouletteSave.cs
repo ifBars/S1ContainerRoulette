@@ -24,6 +24,9 @@ public sealed class ContainerRouletteSave : Saveable
     internal bool TryReserve(string containerKey) =>
         _ledger.TryReserve(containerKey);
 
+    internal bool WasRandomized(string containerKey) =>
+        _ledger.Contains(containerKey);
+
     protected override void OnCreated()
     {
         _state = new ContainerRouletteState();

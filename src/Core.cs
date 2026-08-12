@@ -30,12 +30,13 @@ public sealed class Core : MelonMod
             $"DebugLogs={ModPreferences.DebugLogsEnabled}.");
     }
 
-#if CONTAINER_ROULETTE_SMOKE
     public override void OnUpdate()
     {
+        GearingUpCompatibility.Update();
+#if CONTAINER_ROULETTE_SMOKE
         _smokeProbe?.Update();
-    }
 #endif
+    }
 
     public override void OnApplicationQuit()
     {

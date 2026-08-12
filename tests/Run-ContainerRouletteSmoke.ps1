@@ -18,6 +18,9 @@ param(
     [ValidateSet("On", "Off")]
     [string]$DebugLogs = "Off",
 
+    [ValidateSet("Storage", "FirstSupplierDeadDrop")]
+    [string]$Scenario = "Storage",
+
     [switch]$AllowLiveInstallMutation,
 
     [switch]$KeepEvidence,
@@ -75,6 +78,8 @@ $process = $null
 $movedMods = $false
 $createdMods = $false
 $result = $null
+$spinnerArgument = if ($SpinnerAnimation -eq "On") { "spinner-enabled" } else { "spinner-disabled" }
+$debugLogsArgument = if ($DebugLogs -eq "On") { "debug-enabled" } else { "debug-disabled" }
 
 function Assert-DescendantPath {
     param(
@@ -136,6 +141,7 @@ Set-Content -LiteralPath (Join-Path $runDirectory "parameters.txt") -Value @(
     "BuildConfiguration=$buildConfiguration"
     "SpinnerAnimation=$SpinnerAnimation"
     "DebugLogs=$DebugLogs"
+    "Scenario=$Scenario"
     "RunId=$runId"
 )
 
@@ -171,9 +177,11 @@ try {
         "--container-roulette-smoke-dir",
         "`"$runDirectory`"",
         "--container-roulette-smoke-spinner",
-        $SpinnerAnimation.ToLowerInvariant(),
+        $spinnerArgument,
         "--container-roulette-smoke-debug-logs",
-        $DebugLogs.ToLowerInvariant(),
+        $debugLogsArgument,
+        "--container-roulette-smoke-scenario",
+        $Scenario.ToLowerInvariant(),
         "-screen-width",
         "1280",
         "-screen-height",

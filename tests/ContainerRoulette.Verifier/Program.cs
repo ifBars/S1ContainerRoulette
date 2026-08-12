@@ -8,6 +8,8 @@ var tests = new (string Name, Action Run)[]
     ("invalid inputs are ignored", InvalidInputsAreIgnored),
     ("reserved storage prevents every reopen reroll", LedgerPreventsRerolls),
     ("ledger normalizes persisted duplicates", LedgerNormalizesPersistedDuplicates),
+    ("tutorial scene is excluded from randomization", TutorialSceneIsExcluded),
+    ("main scene remains eligible for randomization", MainSceneRemainsEligible),
 };
 
 var failures = 0;
@@ -108,6 +110,18 @@ static void LedgerNormalizesPersistedDuplicates()
     Equal(2, ledger.Count);
     Equal(2, state.RandomizedContainerKeys.Count);
     True(ledger.Contains("world:abc"));
+}
+
+static void TutorialSceneIsExcluded()
+{
+    True(!ContainerEligibility.ShouldRandomizeScene("Tutorial"));
+    True(!ContainerEligibility.ShouldRandomizeScene(" tutorial "));
+}
+
+static void MainSceneRemainsEligible()
+{
+    True(ContainerEligibility.ShouldRandomizeScene("Main"));
+    True(ContainerEligibility.ShouldRandomizeScene(string.Empty));
 }
 
 static void Equal<T>(T expected, T actual)

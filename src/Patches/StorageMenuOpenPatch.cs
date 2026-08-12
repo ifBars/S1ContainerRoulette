@@ -6,12 +6,9 @@ using HarmonyLib;
 using MelonLoader;
 
 #if IL2CPP
-using Il2CppInterop.Runtime;
-using S1ItemSlotOwner = Il2CppScheduleOne.ItemFramework.IItemSlotOwner;
 using S1StorageEntity = Il2CppScheduleOne.Storage.StorageEntity;
 using S1StorageMenu = Il2CppScheduleOne.UI.StorageMenu;
 #else
-using S1ItemSlotOwner = ScheduleOne.ItemFramework.IItemSlotOwner;
 using S1StorageEntity = ScheduleOne.Storage.StorageEntity;
 using S1StorageMenu = ScheduleOne.UI.StorageMenu;
 #endif
@@ -29,37 +26,24 @@ internal static class StorageMenuOpenPatch
                     return false;
 
                 var parameters = method.GetParameters();
-                return parameters.Length == 4 &&
-                       parameters[0].ParameterType == typeof(string) &&
-                       parameters[1].ParameterType == typeof(string) &&
-                       parameters[2].ParameterType == typeof(S1ItemSlotOwner);
+                return parameters.Length == 2 &&
+                       parameters[0].ParameterType == typeof(S1StorageEntity);
             })
         ?? throw new MissingMethodException(
             typeof(S1StorageMenu).FullName,
             nameof(S1StorageMenu.Open));
 
     [HarmonyPostfix]
-    private static void Postfix(S1ItemSlotOwner owner)
+    private static void Postfix(S1StorageEntity entity)
     {
         try
         {
-            var storage = AsStorageEntity(owner);
-            if (storage != null)
-                ContainerRandomizerRuntime.TryRandomize(storage);
+            ContainerRandomizerRuntime.TryRandomize(entity);
         }
         catch (Exception ex)
         {
             MelonLogger.Error(
                 $"{Constants.LogTag} Storage UI interception failed safely: {ex}");
         }
-    }
-
-    private static S1StorageEntity? AsStorageEntity(S1ItemSlotOwner? owner)
-    {
-#if IL2CPP
-        return owner?.TryCast<S1StorageEntity>();
-#else
-        return owner as S1StorageEntity;
-#endif
     }
 }

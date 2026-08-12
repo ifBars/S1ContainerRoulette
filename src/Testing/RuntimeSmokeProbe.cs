@@ -12,31 +12,56 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 
 #if IL2CPP
+using S1DeadDrop = Il2CppScheduleOne.Economy.DeadDrop;
+using S1DeaddropQuest = Il2CppScheduleOne.Quests.DeaddropQuest;
 using S1DevUtilities = Il2CppScheduleOne.DevUtilities;
 using S1LoadManager = Il2CppScheduleOne.Persistence.LoadManager;
 using S1LoadingScreen = Il2CppScheduleOne.UI.LoadingScreen;
 using S1LandVehicle = Il2CppScheduleOne.Vehicles.LandVehicle;
 using S1PlaceableStorageEntity = Il2CppScheduleOne.ObjectScripts.PlaceableStorageEntity;
 using S1PlayerInventory = Il2CppScheduleOne.PlayerScripts.PlayerInventory;
+using S1Player = Il2CppScheduleOne.PlayerScripts.Player;
+using S1QuestEntry = Il2CppScheduleOne.Quests.QuestEntry;
+using S1QuestGearingUp = Il2CppScheduleOne.Quests.Quest_GearingUp;
+using S1QuestState = Il2CppScheduleOne.Quests.EQuestState;
 using S1Registry = Il2CppScheduleOne.Registry;
 using S1StorageEntity = Il2CppScheduleOne.Storage.StorageEntity;
 using S1StorageMenu = Il2CppScheduleOne.UI.StorageMenu;
+using S1CartEntry = Il2CppScheduleOne.UI.Phone.PhoneShopInterface.CartEntry;
+using S1Listing = Il2CppScheduleOne.UI.Phone.PhoneShopInterface.Listing;
+using S1Supplier = Il2CppScheduleOne.Economy.Supplier;
+using Il2CppCartEntryList = Il2CppSystem.Collections.Generic.List<Il2CppScheduleOne.UI.Phone.PhoneShopInterface.CartEntry>;
 #else
+using S1DeadDrop = ScheduleOne.Economy.DeadDrop;
+using S1DeaddropQuest = ScheduleOne.Quests.DeaddropQuest;
 using S1DevUtilities = ScheduleOne.DevUtilities;
 using S1LoadManager = ScheduleOne.Persistence.LoadManager;
 using S1LoadingScreen = ScheduleOne.UI.LoadingScreen;
 using S1LandVehicle = ScheduleOne.Vehicles.LandVehicle;
 using S1PlaceableStorageEntity = ScheduleOne.ObjectScripts.PlaceableStorageEntity;
 using S1PlayerInventory = ScheduleOne.PlayerScripts.PlayerInventory;
+using S1Player = ScheduleOne.PlayerScripts.Player;
+using S1QuestEntry = ScheduleOne.Quests.QuestEntry;
+using S1QuestGearingUp = ScheduleOne.Quests.Quest_GearingUp;
+using S1QuestState = ScheduleOne.Quests.EQuestState;
 using S1Registry = ScheduleOne.Registry;
 using S1StorageEntity = ScheduleOne.Storage.StorageEntity;
 using S1StorageMenu = ScheduleOne.UI.StorageMenu;
+using S1CartEntry = ScheduleOne.UI.Phone.PhoneShopInterface.CartEntry;
+using S1Listing = ScheduleOne.UI.Phone.PhoneShopInterface.Listing;
+using S1Supplier = ScheduleOne.Economy.Supplier;
 #endif
 
 namespace ContainerRoulette;
 
 internal sealed class RuntimeSmokeProbe
 {
+    private enum Scenario
+    {
+        Storage,
+        FirstSupplierDeadDrop,
+    }
+
     private enum Phase
     {
         AwaitMenu,
@@ -45,12 +70,23 @@ internal sealed class RuntimeSmokeProbe
         VerifySpinner,
         VerifyFirstOpen,
         VerifySecondOpen,
+        AwaitFirstSupplierQuest,
+        AdvanceFirstSupplierQuest,
+        ConfirmFirstSupplierOrder,
+        CompleteFirstSupplierDelivery,
+        AwaitFirstSupplierDrop,
+        VerifyFirstSupplierOpen,
+        AwaitFirstSupplierClose,
+        VerifyFirstSupplierSecondOpen,
+        CollectFirstSupplierDrop,
+        VerifyFirstSupplierQuestProgress,
     }
 
     private readonly string _outputDirectory;
     private readonly string _resultPath;
     private readonly bool _spinnerExpected;
     private readonly bool _debugLogsExpected;
+    private readonly Scenario _scenario;
     private Phase _phase;
     private float _phaseStarted;
     private float _totalElapsed;
@@ -73,15 +109,30 @@ internal sealed class RuntimeSmokeProbe
     private bool _casinoSpinObserved;
     private int _expectedSettleSounds;
     private bool _staggeredSettleObserved;
+    private string _clothingItemId = string.Empty;
+    private int _clothingColorCount;
+    private S1QuestGearingUp? _gearingUp;
+    private S1DeaddropQuest? _deaddropQuest;
+    private readonly List<string> _completedQuestEntries = new();
+    private readonly HashSet<string> _initialDeaddropQuestGuids =
+        new(StringComparer.OrdinalIgnoreCase);
+    private string _supplierName = string.Empty;
+    private string _orderedItemId = string.Empty;
+    private string _dropName = string.Empty;
+    private bool _firstSupplierOpenRequested;
+    private bool _firstSupplierSecondOpenRequested;
+    private bool _firstSupplierOrderInvoked;
 
     private RuntimeSmokeProbe(
         string outputDirectory,
         bool spinnerExpected,
-        bool debugLogsExpected)
+        bool debugLogsExpected,
+        Scenario scenario)
     {
         _outputDirectory = outputDirectory;
         _spinnerExpected = spinnerExpected;
         _debugLogsExpected = debugLogsExpected;
+        _scenario = scenario;
         Directory.CreateDirectory(outputDirectory);
         _resultPath = Path.Combine(outputDirectory, "result.txt");
         if (File.Exists(_resultPath))
@@ -95,6 +146,7 @@ internal sealed class RuntimeSmokeProbe
         var enabled = false;
         var spinnerExpected = true;
         var debugLogsExpected = false;
+        var scenario = Scenario.Storage;
         var output = Path.Combine(Path.GetTempPath(), "ContainerRoulette.Smoke");
 
         for (var index = 0; index < args.Length; index++)
@@ -122,7 +174,7 @@ internal sealed class RuntimeSmokeProbe
             {
                 spinnerExpected = !string.Equals(
                     args[++index],
-                    "off",
+                    "spinner-disabled",
                     StringComparison.OrdinalIgnoreCase);
             }
             else if (string.Equals(
@@ -133,8 +185,21 @@ internal sealed class RuntimeSmokeProbe
             {
                 debugLogsExpected = string.Equals(
                     args[++index],
-                    "on",
+                    "debug-enabled",
                     StringComparison.OrdinalIgnoreCase);
+            }
+            else if (string.Equals(
+                         args[index],
+                         "--container-roulette-smoke-scenario",
+                         StringComparison.OrdinalIgnoreCase) &&
+                     index + 1 < args.Length)
+            {
+                scenario = string.Equals(
+                    args[++index],
+                    "firstsupplierdeaddrop",
+                    StringComparison.OrdinalIgnoreCase)
+                    ? Scenario.FirstSupplierDeadDrop
+                    : Scenario.Storage;
             }
         }
 
@@ -145,8 +210,8 @@ internal sealed class RuntimeSmokeProbe
         ModPreferences.SetSmokeDebugLogsOverride(debugLogsExpected);
         MelonLogger.Msg(
             $"[ContainerRouletteSmoke] ENABLED|Output={output}|Spinner={spinnerExpected}|" +
-            $"DebugLogs={debugLogsExpected}");
-        return new RuntimeSmokeProbe(output, spinnerExpected, debugLogsExpected);
+            $"DebugLogs={debugLogsExpected}|Scenario={scenario}");
+        return new RuntimeSmokeProbe(output, spinnerExpected, debugLogsExpected, scenario);
     }
 
     internal void Update()
@@ -182,6 +247,36 @@ internal sealed class RuntimeSmokeProbe
                     break;
                 case Phase.VerifySecondOpen:
                     UpdateVerifySecondOpen();
+                    break;
+                case Phase.AwaitFirstSupplierQuest:
+                    UpdateAwaitFirstSupplierQuest();
+                    break;
+                case Phase.AdvanceFirstSupplierQuest:
+                    UpdateAdvanceFirstSupplierQuest();
+                    break;
+                case Phase.ConfirmFirstSupplierOrder:
+                    UpdateConfirmFirstSupplierOrder();
+                    break;
+                case Phase.CompleteFirstSupplierDelivery:
+                    UpdateCompleteFirstSupplierDelivery();
+                    break;
+                case Phase.AwaitFirstSupplierDrop:
+                    UpdateAwaitFirstSupplierDrop();
+                    break;
+                case Phase.VerifyFirstSupplierOpen:
+                    UpdateVerifyFirstSupplierOpen();
+                    break;
+                case Phase.AwaitFirstSupplierClose:
+                    UpdateAwaitFirstSupplierClose();
+                    break;
+                case Phase.VerifyFirstSupplierSecondOpen:
+                    UpdateVerifyFirstSupplierSecondOpen();
+                    break;
+                case Phase.CollectFirstSupplierDrop:
+                    UpdateCollectFirstSupplierDrop();
+                    break;
+                case Phase.VerifyFirstSupplierQuestProgress:
+                    UpdateVerifyFirstSupplierQuestProgress();
                     break;
             }
         }
@@ -222,13 +317,24 @@ internal sealed class RuntimeSmokeProbe
             return;
         }
 
-        Enter(Phase.AwaitStorage);
+        Enter(_scenario == Scenario.FirstSupplierDeadDrop
+            ? Phase.AwaitFirstSupplierQuest
+            : Phase.AwaitStorage);
     }
 
     private void UpdateAwaitStorage()
     {
         if (PhaseElapsed < 1f)
             return;
+
+        if (!ContainerRandomizerRuntime.SmokeRandomizedClothingUsesMultipleColors(
+                out _clothingItemId,
+                out _clothingColorCount))
+        {
+            throw new InvalidOperationException(
+                $"Colorable clothing did not produce multiple colors: " +
+                $"item={_clothingItemId}, distinctColors={_clothingColorCount}.");
+        }
 
         var candidates = Resources.FindObjectsOfTypeAll<S1StorageEntity>()
             .Where(storage =>
@@ -238,7 +344,8 @@ internal sealed class RuntimeSmokeProbe
                 storage.ItemSlots.Count > 0)
             .ToArray();
 
-        _storage = candidates.FirstOrDefault(IsVehicleStorage)
+        _storage = candidates.FirstOrDefault(IsDeadDrop)
+                   ?? candidates.FirstOrDefault(IsVehicleStorage)
                    ?? candidates.FirstOrDefault(IsPlaceableStorage)
                    ?? candidates.FirstOrDefault();
         if (_storage == null)
@@ -259,6 +366,365 @@ internal sealed class RuntimeSmokeProbe
             $"Key={ContainerIdentity.Resolve(_storage)}|" +
             $"Before={string.Join(",", _before)}");
         Enter(_spinnerExpected ? Phase.VerifySpinner : Phase.VerifyFirstOpen);
+    }
+
+    private void UpdateAwaitFirstSupplierQuest()
+    {
+        if (PhaseElapsed < 1f)
+            return;
+
+        if (!ContainerRandomizerRuntime.SmokeRandomizedClothingUsesMultipleColors(
+                out _clothingItemId,
+                out _clothingColorCount))
+        {
+            throw new InvalidOperationException(
+                $"Colorable clothing did not produce multiple colors: " +
+                $"item={_clothingItemId}, distinctColors={_clothingColorCount}.");
+        }
+
+        _gearingUp = Resources.FindObjectsOfTypeAll<S1QuestGearingUp>()
+            .FirstOrDefault(quest =>
+                quest != null &&
+                quest.gameObject.scene.IsValid() &&
+                quest.Entries.Count > 0);
+        if (_gearingUp == null)
+            return;
+
+        _supplierName = _gearingUp.Supplier?.FullName ?? string.Empty;
+        if (_gearingUp.State == S1QuestState.Inactive)
+            _gearingUp.Begin();
+
+        MelonLogger.Msg(
+            $"[ContainerRouletteSmoke] STATE|FirstSupplierQuestReady|" +
+            $"Quest={_gearingUp.Title}|Supplier={_supplierName}|" +
+            $"Entries={_gearingUp.Entries.Count}");
+        Enter(Phase.AdvanceFirstSupplierQuest);
+    }
+
+    private void UpdateAdvanceFirstSupplierQuest()
+    {
+        if (PhaseElapsed < 0.15f || _gearingUp == null)
+            return;
+
+        var orderIndex = GetFirstSupplierOrderEntryIndex(_gearingUp);
+        if (orderIndex < 0)
+            throw new InvalidOperationException("The first-supplier order entry could not be resolved.");
+
+        for (var index = 0; index < orderIndex; index++)
+        {
+            var entry = _gearingUp.Entries[index];
+            if (entry.State != S1QuestState.Active)
+                continue;
+
+            CompleteQuestEntry(entry);
+            Enter(Phase.AdvanceFirstSupplierQuest);
+            return;
+        }
+
+        var orderEntry = _gearingUp.Entries[orderIndex];
+        if (orderEntry.State == S1QuestState.Active)
+        {
+            MelonLogger.Msg(
+                $"[ContainerRouletteSmoke] STATE|FirstSupplierOrderReady|" +
+                $"Supplier={_supplierName}|Entry={orderEntry.Title}");
+            Enter(Phase.ConfirmFirstSupplierOrder);
+            return;
+        }
+
+        if (PhaseElapsed > 3f)
+        {
+            throw new InvalidOperationException(
+                $"The early quest chain stopped before the supplier order: " +
+                DescribeQuestEntries(_gearingUp));
+        }
+    }
+
+    private void UpdateConfirmFirstSupplierOrder()
+    {
+        if (PhaseElapsed < 0.2f || _gearingUp == null)
+            return;
+
+        var supplier = _gearingUp.Supplier
+                       ?? throw new InvalidOperationException("Gearing Up has no configured supplier.");
+        var supplierData = supplier.SupplierData
+                           ?? throw new InvalidOperationException("The first supplier has no supplier data.");
+        if (supplierData.DeliveryShopListings == null ||
+            supplierData.DeliveryShopListings.Length == 0)
+        {
+            throw new InvalidOperationException("The first supplier has no dead-drop listings.");
+        }
+
+        var listing = supplierData.DeliveryShopListings[0];
+        if (listing == null || listing.Item == null)
+            throw new InvalidOperationException("The first supplier's first listing is invalid.");
+
+        if (!_firstSupplierOrderInvoked)
+        {
+            foreach (var quest in EnumerateDeaddropQuests())
+                _initialDeaddropQuestGuids.Add(quest.GUID.ToString());
+
+            _orderedItemId = listing.Item.ID;
+            ConfirmFirstSupplierOrder(supplier, listing);
+            _firstSupplierOrderInvoked = true;
+            MelonLogger.Msg(
+                $"[ContainerRouletteSmoke] STATE|FirstSupplierOrderInvoked|" +
+                $"Supplier={_supplierName}|Item={_orderedItemId}");
+        }
+
+        var deadDropPreparing = supplier.sync___get_value__deadDropPreparing();
+        if (!deadDropPreparing || supplier.MinsUntilDeaddropReady <= 0)
+        {
+            if (PhaseElapsed > 3f)
+            {
+                throw new InvalidOperationException(
+                    $"The native supplier order was not accepted: " +
+                    $"preparing={deadDropPreparing}, " +
+                    $"minutes={supplier.MinsUntilDeaddropReady}.");
+            }
+
+            return;
+        }
+
+        var orderEntry = _gearingUp.Entries[GetFirstSupplierOrderEntryIndex(_gearingUp)];
+        CompleteQuestEntry(orderEntry);
+        MelonLogger.Msg(
+            $"[ContainerRouletteSmoke] STATE|FirstSupplierOrderSubmitted|" +
+            $"Supplier={_supplierName}|Item={_orderedItemId}|" +
+            $"Minutes={supplier.MinsUntilDeaddropReady}");
+        Enter(Phase.CompleteFirstSupplierDelivery);
+    }
+
+    private void UpdateCompleteFirstSupplierDelivery()
+    {
+        if (PhaseElapsed < 0.2f || _gearingUp == null)
+            return;
+
+        if (_gearingUp.WaitForDropEntry.State != S1QuestState.Active)
+        {
+            if (PhaseElapsed > 3f)
+            {
+                throw new InvalidOperationException(
+                    $"The wait-for-drop entry did not activate: " +
+                    DescribeQuestEntries(_gearingUp));
+            }
+
+            return;
+        }
+
+        CompleteFirstSupplierDelivery(_gearingUp.Supplier);
+        MelonLogger.Msg(
+            $"[ContainerRouletteSmoke] STATE|FirstSupplierDeliveryCompleted|" +
+            $"Supplier={_supplierName}");
+        Enter(Phase.AwaitFirstSupplierDrop);
+    }
+
+    private void UpdateAwaitFirstSupplierDrop()
+    {
+        if (PhaseElapsed < 0.2f || _gearingUp == null)
+            return;
+
+        _deaddropQuest = EnumerateDeaddropQuests()
+            .FirstOrDefault(quest =>
+                quest != null &&
+                !_initialDeaddropQuestGuids.Contains(quest.GUID.ToString()) &&
+                quest.Drop != null &&
+                quest.Drop.Storage != null &&
+                quest.Drop.Storage.ItemCount > 0);
+        if (_deaddropQuest == null)
+        {
+            if (PhaseElapsed > 5f)
+            {
+                throw new InvalidOperationException(
+                    $"The supplier completed delivery without creating an occupied dead-drop quest: " +
+                    $"quests={string.Join(",", EnumerateDeaddropQuests().Select(q => q.GUID))}.");
+            }
+
+            return;
+        }
+
+        if (_gearingUp.WaitForDropEntry.State != S1QuestState.Completed ||
+            _gearingUp.CollectDropEntry.State != S1QuestState.Active)
+        {
+            throw new InvalidOperationException(
+                $"Gearing Up did not advance to collection after delivery: " +
+                DescribeQuestEntries(_gearingUp));
+        }
+
+        var drop = _deaddropQuest.Drop;
+        _storage = drop.Storage;
+        _dropName = drop.DeadDropName;
+        _storageKind = "FirstSupplierDeadDrop";
+        _before = Snapshot(_storage);
+        if (_before.Length == 0)
+            throw new InvalidOperationException("The assigned supplier dead drop was empty before opening.");
+
+        _playerInventoryBefore = SnapshotPlayerInventory();
+        _ledgerBefore = ContainerRouletteSave.Instance?.RandomizedContainerCount ?? -1;
+
+        var player = S1Player.Local
+                     ?? throw new InvalidOperationException("The local player is unavailable.");
+        player.transform.position = drop.transform.position;
+        _storage.Open();
+        _firstSupplierOpenRequested = true;
+        MelonLogger.Msg(
+            $"[ContainerRouletteSmoke] STATE|FirstSupplierDropOpened|" +
+            $"Supplier={_supplierName}|Drop={_dropName}|" +
+            $"DropGuid={drop.GUID}|QuestGuid={_deaddropQuest.GUID}|" +
+            $"Before={string.Join(",", _before)}");
+        Enter(Phase.VerifyFirstSupplierOpen);
+    }
+
+    private void UpdateVerifyFirstSupplierOpen()
+    {
+        if (PhaseElapsed < 0.2f || _storage == null || _deaddropQuest == null)
+            return;
+
+        if (ContainerRandomizerRuntime.IsAnimating)
+        {
+            if (!_spinnerExpected)
+            {
+                throw new InvalidOperationException(
+                    "The first-supplier spinner ran while its preference was disabled.");
+            }
+
+            _spinnerObserved = true;
+            if (PhaseElapsed > 2.2f)
+                throw new InvalidOperationException("The first-supplier spinner did not settle.");
+
+            return;
+        }
+
+        if (_spinnerExpected && !_spinnerObserved)
+            throw new InvalidOperationException("The first-supplier spinner was never observed.");
+
+        _afterFirst = Snapshot(_storage);
+        if (_before.SequenceEqual(_afterFirst, StringComparer.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Opening the first supplier dead drop did not randomize it.");
+
+        AssertPlayerInventoryUnchanged();
+        var ledgerAfter = ContainerRouletteSave.Instance?.RandomizedContainerCount ?? -1;
+        if (_ledgerBefore < 0 || ledgerAfter != _ledgerBefore + 1)
+        {
+            throw new InvalidOperationException(
+                $"The first supplier dead drop was not persisted exactly once: " +
+                $"before={_ledgerBefore}, after={ledgerAfter}.");
+        }
+
+        var menu = S1StorageMenu.Instance
+                   ?? throw new InvalidOperationException("StorageMenu disappeared after opening the dead drop.");
+        if (!menu.IsOpen || menu.OpenedStorageEntity != _storage)
+            throw new InvalidOperationException("StorageEntity.Open did not open the assigned dead drop menu.");
+
+        menu.Close();
+        Enter(Phase.AwaitFirstSupplierClose);
+    }
+
+    private void UpdateAwaitFirstSupplierClose()
+    {
+        if (_storage == null)
+            return;
+
+        var menu = S1StorageMenu.Instance
+                   ?? throw new InvalidOperationException("StorageMenu disappeared before the second open.");
+        if (menu.IsOpen)
+        {
+            if (PhaseElapsed > 3f)
+                throw new InvalidOperationException("The first supplier dead drop menu did not close.");
+
+            return;
+        }
+
+        if (!_firstSupplierSecondOpenRequested)
+        {
+            _storage.Open();
+            _firstSupplierSecondOpenRequested = true;
+            MelonLogger.Msg(
+                $"[ContainerRouletteSmoke] STATE|FirstSupplierDropReopened|Drop={_dropName}");
+            Enter(Phase.VerifyFirstSupplierSecondOpen);
+        }
+    }
+
+    private void UpdateVerifyFirstSupplierSecondOpen()
+    {
+        if (PhaseElapsed < 0.5f || _storage == null || _deaddropQuest == null)
+            return;
+
+        if (ContainerRandomizerRuntime.IsAnimating)
+            throw new InvalidOperationException("The first supplier dead drop reran the spinner on second open.");
+
+        var afterSecond = Snapshot(_storage);
+        if (!_afterFirst.SequenceEqual(afterSecond, StringComparer.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                $"The first supplier dead drop rerolled: " +
+                $"first={string.Join(",", _afterFirst)}, " +
+                $"second={string.Join(",", afterSecond)}.");
+        }
+
+        AssertPlayerInventoryUnchanged();
+        if (_debugLogsExpected && ModLog.SmokeDebugMessageCount <= 0)
+            throw new InvalidOperationException("DebugLogs was enabled but emitted no usage logs.");
+
+        if (!_debugLogsExpected && ModLog.SmokeDebugMessageCount != 0)
+        {
+            throw new InvalidOperationException(
+                $"DebugLogs was disabled but emitted {ModLog.SmokeDebugMessageCount} usage logs.");
+        }
+
+        S1StorageMenu.Instance?.Close();
+        Enter(Phase.CollectFirstSupplierDrop);
+    }
+
+    private void UpdateCollectFirstSupplierDrop()
+    {
+        if (PhaseElapsed < 0.2f || _storage == null || _deaddropQuest == null)
+            return;
+
+        foreach (var slot in _storage.ItemSlots)
+        {
+            if (slot.ItemInstance != null)
+                slot.ClearStoredInstance();
+        }
+
+        if (_storage.ItemCount != 0)
+            throw new InvalidOperationException("The randomized first-supplier drop could not be emptied.");
+
+        _deaddropQuest.Complete(network: false);
+        MelonLogger.Msg(
+            $"[ContainerRouletteSmoke] STATE|FirstSupplierDropCollected|Drop={_dropName}");
+        Enter(Phase.VerifyFirstSupplierQuestProgress);
+    }
+
+    private void UpdateVerifyFirstSupplierQuestProgress()
+    {
+        if (PhaseElapsed < 0.2f || _gearingUp == null || _deaddropQuest == null)
+            return;
+
+        if (_deaddropQuest.State != S1QuestState.Completed)
+            throw new InvalidOperationException("The dynamic dead-drop quest did not complete.");
+
+        if (_gearingUp.CollectDropEntry.State != S1QuestState.Completed)
+        {
+            throw new InvalidOperationException(
+                $"Gearing Up remained stuck after collecting the randomized drop: " +
+                DescribeQuestEntries(_gearingUp));
+        }
+
+        Finish(
+            true,
+            $"Scenario=FirstSupplierDeadDrop|Runtime={RuntimeName}|" +
+            $"Scene={SceneManager.GetActiveScene().name}|Supplier={_supplierName}|" +
+            $"OrderedItem={_orderedItemId}|Drop={_dropName}|" +
+            $"DropGuid={_deaddropQuest.Drop.GUID}|QuestGuid={_deaddropQuest.GUID}|" +
+            $"QuestEntries={string.Join(">", _completedQuestEntries)}|" +
+            $"FirstOpenRequested={_firstSupplierOpenRequested}|FirstChanged=True|" +
+            $"SpinnerExpected={_spinnerExpected}|SpinnerObserved={_spinnerObserved}|" +
+            $"SecondOpenRequested={_firstSupplierSecondOpenRequested}|SecondStable=True|" +
+            $"DropCollected=True|GearingUpCollectCompleted=True|" +
+            $"Ledger={ContainerRouletteSave.Instance?.RandomizedContainerCount ?? -1}|" +
+            $"PlayerInventoryStable=True|DebugMessages={ModLog.SmokeDebugMessageCount}|" +
+            $"ClothingItem={_clothingItemId}|" +
+            $"ClothingColors={_clothingColorCount}");
     }
 
     private void UpdateVerifySpinner()
@@ -457,6 +923,7 @@ internal sealed class RuntimeSmokeProbe
             $"SpinnerExpected={_spinnerExpected}|SpinnerObserved={_spinnerObserved}|" +
             $"DebugLogsExpected={_debugLogsExpected}|" +
             $"DebugMessages={ModLog.SmokeDebugMessageCount}|" +
+            $"ClothingItem={_clothingItemId}|ClothingColors={_clothingColorCount}|" +
             $"CasinoAudioResolved={_casinoAudioResolved}|CasinoSpinObserved={_casinoSpinObserved}|" +
             $"CasinoSettleSounds={CasinoSlotAudio.SmokeSettleSoundCount}|" +
             $"StaggeredSettleObserved={_staggeredSettleObserved}|" +
@@ -566,14 +1033,93 @@ internal sealed class RuntimeSmokeProbe
         }
     }
 
+    private void CompleteQuestEntry(S1QuestEntry entry)
+    {
+        var title = entry.Title;
+        entry.Complete();
+        _completedQuestEntries.Add(title);
+        MelonLogger.Msg(
+            $"[ContainerRouletteSmoke] STATE|QuestEntryCompleted|" +
+            $"Index={_completedQuestEntries.Count}|Title={title}");
+    }
+
+    private static int GetFirstSupplierOrderEntryIndex(S1QuestGearingUp quest)
+    {
+        for (var index = 0; index < quest.Entries.Count; index++)
+        {
+            if (quest.Entries[index] == quest.WaitForDropEntry)
+                return index - 1;
+        }
+
+        return -1;
+    }
+
+    private static string DescribeQuestEntries(S1QuestGearingUp quest)
+    {
+        var entries = new List<string>();
+        for (var index = 0; index < quest.Entries.Count; index++)
+            entries.Add($"{index}:{quest.Entries[index].Title}:{quest.Entries[index].State}");
+
+        return string.Join(",", entries);
+    }
+
+    private static IEnumerable<S1DeaddropQuest> EnumerateDeaddropQuests()
+    {
+        var quests = S1DeaddropQuest.DeaddropQuests;
+        for (var index = 0; index < quests.Count; index++)
+        {
+            var quest = quests[index];
+            if (quest != null)
+                yield return quest;
+        }
+    }
+
+    private static void ConfirmFirstSupplierOrder(S1Supplier supplier, S1Listing listing)
+    {
+#if IL2CPP
+        var cart = new Il2CppCartEntryList();
+        cart.Add(new S1CartEntry(listing, 1));
+        supplier.DeaddropConfirmed(cart, listing.Price);
+#else
+        var cart = new List<S1CartEntry> { new(listing, 1) };
+        var method = HarmonyLib.AccessTools.Method(
+                         typeof(S1Supplier),
+                         "DeaddropConfirmed",
+                         new[] { typeof(List<S1CartEntry>), typeof(float) })
+                     ?? throw new MissingMethodException(
+                         typeof(S1Supplier).FullName,
+                         "DeaddropConfirmed");
+        method.Invoke(supplier, new object[] { cart, listing.Price });
+#endif
+    }
+
+    private static void CompleteFirstSupplierDelivery(S1Supplier supplier)
+    {
+#if IL2CPP
+        supplier.CompleteDeaddrop();
+#else
+        var method = HarmonyLib.AccessTools.Method(typeof(S1Supplier), "CompleteDeaddrop")
+                     ?? throw new MissingMethodException(
+                         typeof(S1Supplier).FullName,
+                         "CompleteDeaddrop");
+        method.Invoke(supplier, Array.Empty<object>());
+#endif
+    }
+
     private static bool IsVehicleStorage(S1StorageEntity storage) =>
         storage.GetComponentInParent<S1LandVehicle>() != null;
+
+    private static bool IsDeadDrop(S1StorageEntity storage) =>
+        storage.GetComponentInParent<S1DeadDrop>() != null;
 
     private static bool IsPlaceableStorage(S1StorageEntity storage) =>
         storage.GetComponentInParent<S1PlaceableStorageEntity>() != null;
 
     private static string DescribeStorageKind(S1StorageEntity storage)
     {
+        if (IsDeadDrop(storage))
+            return "DeadDrop";
+
         if (IsVehicleStorage(storage))
             return "Vehicle";
 

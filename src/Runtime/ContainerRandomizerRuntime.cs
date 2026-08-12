@@ -12,11 +12,18 @@ using MelonLoader;
 using S1API.Internal.Abstraction;
 
 #if IL2CPP
+using Il2CppInterop.Runtime;
+using S1ClothingDefinition = Il2CppScheduleOne.Clothing.ClothingDefinition;
+using S1ClothingInstance = Il2CppScheduleOne.Clothing.ClothingInstance;
+using S1ClothingColor = Il2CppScheduleOne.Clothing.EClothingColor;
 using S1ItemDefinition = Il2CppScheduleOne.ItemFramework.ItemDefinition;
 using S1ItemInstance = Il2CppScheduleOne.ItemFramework.ItemInstance;
 using S1Registry = Il2CppScheduleOne.Registry;
 using S1StorageEntity = Il2CppScheduleOne.Storage.StorageEntity;
 #else
+using S1ClothingDefinition = ScheduleOne.Clothing.ClothingDefinition;
+using S1ClothingInstance = ScheduleOne.Clothing.ClothingInstance;
+using S1ClothingColor = ScheduleOne.Clothing.EClothingColor;
 using S1ItemDefinition = ScheduleOne.ItemFramework.ItemDefinition;
 using S1ItemInstance = ScheduleOne.ItemFramework.ItemInstance;
 using S1Registry = ScheduleOne.Registry;
@@ -31,6 +38,8 @@ internal static class ContainerRandomizerRuntime
     private static readonly IRandomSource Random = new SystemRandomSource();
     private static readonly HashSet<string> SessionFallbackLedger =
         new(StringComparer.OrdinalIgnoreCase);
+    private static readonly S1ClothingColor[] ClothingColors =
+        Enum.GetValues(typeof(S1ClothingColor)).Cast<S1ClothingColor>().ToArray();
     private static StorageSpinnerAnimation? _activeAnimation;
 
     internal static bool IsAnimating => _activeAnimation != null;
@@ -47,12 +56,49 @@ internal static class ContainerRandomizerRuntime
 
         return animation.SmokeSettledVisualsMatchPlan(out settledCount);
     }
+
+    internal static bool SmokeRandomizedClothingUsesMultipleColors(
+        out string itemId,
+        out int distinctColorCount)
+    {
+        itemId = string.Empty;
+        var observedColors = new HashSet<S1ClothingColor>();
+
+        foreach (var definition in GetCandidateDefinitions().Values)
+        {
+            var clothingDefinition = AsClothingDefinition(definition);
+            if (clothingDefinition == null || !clothingDefinition.Colorable)
+                continue;
+
+            itemId = definition.ID;
+            for (var attempt = 0; attempt < ClothingColors.Length * 2; attempt++)
+            {
+                CreateRandomizedInstance(definition, 1, out var color);
+                if (color.HasValue)
+                    observedColors.Add(color.Value);
+            }
+
+            break;
+        }
+
+        distinctColorCount = observedColors.Count;
+        return !string.IsNullOrWhiteSpace(itemId) && distinctColorCount > 1;
+    }
 #endif
 
     internal static void TryRandomize(S1StorageEntity? storage)
     {
         if (storage == null)
             return;
+
+        var sceneName = storage.gameObject.scene.name;
+        if (!ContainerEligibility.ShouldRandomizeScene(sceneName))
+        {
+            ModLog.Debug(
+                $"{Constants.LogTag} Skipped '{storage.StorageEntityName}' because " +
+                $"scene '{sceneName}' contains progression-critical tutorial storage.");
+            return;
+        }
 
         if (!storage.IsServerInitialized)
         {
@@ -79,6 +125,8 @@ internal static class ContainerRandomizerRuntime
                 definitionsById.Values.Select(definition =>
                     new ItemCandidate(definition.ID, Math.Max(1, definition.StackLimit))),
                 Random);
+
+            GearingUpCompatibility.Track(storage, plan);
 
             if (ModPreferences.AnimationEnabled && plan.Count > 0)
             {
@@ -132,6 +180,7 @@ internal static class ContainerRandomizerRuntime
     internal static void Shutdown()
     {
         CompleteActiveAnimation("Shutdown");
+        GearingUpCompatibility.Shutdown();
         CasinoSlotAudio.Shutdown();
     }
 
@@ -242,14 +291,18 @@ internal static class ContainerRandomizerRuntime
 
             try
             {
-                S1ItemInstance item = definition.GetDefaultInstance(replacement.Quantity);
+                var item = CreateRandomizedInstance(
+                    definition,
+                    replacement.Quantity,
+                    out var clothingColor);
                 storage.ItemSlots[replacement.SlotIndex].SetStoredItem(item);
                 changed++;
 
                 ModLog.Debug(
                     $"{Constants.LogTag} SLOT|Index={replacement.SlotIndex}|" +
                     $"From={replacement.SourceItemId}|To={replacement.TargetItemId}|" +
-                    $"Quantity={replacement.Quantity}");
+                    $"Quantity={replacement.Quantity}" +
+                    (clothingColor.HasValue ? $"|Color={clothingColor.Value}" : string.Empty));
             }
             catch (Exception ex)
             {
@@ -260,5 +313,44 @@ internal static class ContainerRandomizerRuntime
         }
 
         return changed;
+    }
+
+    private static S1ItemInstance CreateRandomizedInstance(
+        S1ItemDefinition definition,
+        int quantity,
+        out S1ClothingColor? clothingColor)
+    {
+        var item = definition.GetDefaultInstance(quantity);
+        clothingColor = null;
+
+        var clothingDefinition = AsClothingDefinition(definition);
+        if (clothingDefinition == null || !clothingDefinition.Colorable)
+            return item;
+
+        var clothing = AsClothingInstance(item);
+        if (clothing == null || ClothingColors.Length == 0)
+            return item;
+
+        clothingColor = ClothingColors[Random.Next(ClothingColors.Length)];
+        clothing.Color = clothingColor.Value;
+        return item;
+    }
+
+    private static S1ClothingDefinition? AsClothingDefinition(S1ItemDefinition definition)
+    {
+#if IL2CPP
+        return definition.TryCast<S1ClothingDefinition>();
+#else
+        return definition as S1ClothingDefinition;
+#endif
+    }
+
+    private static S1ClothingInstance? AsClothingInstance(S1ItemInstance item)
+    {
+#if IL2CPP
+        return item.TryCast<S1ClothingInstance>();
+#else
+        return item as S1ClothingInstance;
+#endif
     }
 }

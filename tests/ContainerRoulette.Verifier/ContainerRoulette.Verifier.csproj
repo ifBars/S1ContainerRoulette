@@ -10,5 +10,6 @@
   <ItemGroup>
     <Compile Include="..\..\src\Domain\RandomizationPlanner.cs" Link="Domain\RandomizationPlanner.cs" />
     <Compile Include="..\..\src\Domain\ContainerRouletteState.cs" Link="Domain\ContainerRouletteState.cs" />
+    <Compile Include="..\..\src\Domain\ContainerEligibility.cs" Link="Domain\ContainerEligibility.cs" />
   </ItemGroup>
 </Project>
